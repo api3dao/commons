@@ -34,6 +34,10 @@ export class GoWrappedError extends Error {
   }
 }
 
+export class GoTimeoutError extends Error {
+  override name = 'TimeoutError';
+}
+
 // NOTE: This needs to be written using 'function' syntax (cannot be arrow function)
 // See: https://github.com/microsoft/TypeScript/issues/34523#issuecomment-542978853
 export function assertGoSuccess<T>(result: GoResult<T>): asserts result is GoResultSuccess<T> {
@@ -105,8 +109,8 @@ const forwardAbort = (source: AbortSignal, target: AbortController) => {
   return () => source.removeEventListener('abort', abortTarget);
 };
 
-const abortAfterTimeout = (controller: AbortController, timeoutMs: number, reason: unknown) => {
-  const timeoutId = setTimeout(() => controller.abort(reason), timeoutMs);
+const abortAfterTimeout = (controller: AbortController, timeoutMs: number, message: string) => {
+  const timeoutId = setTimeout(() => controller.abort(new GoTimeoutError(message)), timeoutMs);
   return () => clearTimeout(timeoutId);
 };
 
@@ -148,7 +152,7 @@ const attempt = async <T, E extends Error>(
   const clearAttemptTimeout =
     attemptTimeoutMs === undefined
       ? noop
-      : abortAfterTimeout(attemptController, attemptTimeoutMs, 'Operation timed out');
+      : abortAfterTimeout(attemptController, attemptTimeoutMs, `Attempt timed out after ${attemptTimeoutMs} ms`);
 
   const goResult = await Promise.race([callAsync(() => fn(attemptSignal)), abortRejection])
     .then(success)
@@ -189,7 +193,7 @@ export const go = async <T, E extends Error = Error>(
   const clearTotalTimeout =
     totalTimeoutMs === undefined
       ? noop
-      : abortAfterTimeout(goController, totalTimeoutMs, new Error('Full timeout exceeded'));
+      : abortAfterTimeout(goController, totalTimeoutMs, `Total timeout of ${totalTimeoutMs} ms exceeded`);
 
   try {
     return await attemptWithRetries(fn, goController.signal, options);

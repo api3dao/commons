@@ -10,6 +10,7 @@ import {
   fail,
   go,
   goSync,
+  GoTimeoutError,
   GoWrappedError,
   success,
   type GoAsyncOptions,
@@ -152,7 +153,7 @@ describe('basic timeout usage', () => {
 
   it('resolves timed out asynchronous functions', async () => {
     const res = await go(operations.successFn, { attemptTimeoutMs: 5 });
-    expect(res).toStrictEqual(fail(new GoWrappedError('Operation timed out')));
+    expect(res).toStrictEqual(fail(new GoTimeoutError('Attempt timed out after 5 ms')));
   });
 
   it('shows difference between promise callback and promise value', async () => {
@@ -163,18 +164,18 @@ describe('basic timeout usage', () => {
 
     // Promise callback tries to resolve NEW promise every attempt
     const goFn = await go(() => resolveAfter(50), { attemptTimeoutMs: 30, retries: 1 });
-    expect(goFn).toStrictEqual(fail(new GoWrappedError('Operation timed out')));
+    expect(goFn).toStrictEqual(fail(new GoTimeoutError('Attempt timed out after 30 ms')));
   });
 
   it('shows that timeout 0 means 0 ms (not infinity)', async () => {
     const res = await go(operations.successFn, { attemptTimeoutMs: 0 });
-    expect(res).toStrictEqual(fail(new GoWrappedError('Operation timed out')));
+    expect(res).toStrictEqual(fail(new GoTimeoutError('Attempt timed out after 0 ms')));
   });
 
   it('shows that timeout 0 in an array means 0 ms (not the last timeout)', async () => {
     const goResult = await go(operations.successFn, { attemptTimeoutMs: [0, 1000] });
 
-    expect(goResult).toStrictEqual(fail(new GoWrappedError('Operation timed out')));
+    expect(goResult).toStrictEqual(fail(new GoTimeoutError('Attempt timed out after 0 ms')));
   });
 });
 
@@ -232,7 +233,7 @@ describe('basic retry and timeout usage', () => {
 
     const res = await go(operations.successFn, { attemptTimeoutMs: 50, retries: 2 });
     expect(operations.successFn).toHaveBeenCalledTimes(attempts);
-    expect(res).toStrictEqual(fail(new GoWrappedError('Operation timed out')));
+    expect(res).toStrictEqual(fail(new GoTimeoutError('Attempt timed out after 50 ms')));
   });
 
   it('retries with multiple timeout durations and resolves unsuccessful timed out functions', async () => {
@@ -244,7 +245,7 @@ describe('basic retry and timeout usage', () => {
     const end = performance.now();
     expectToBeAround(end - start, 50 + 70 + 90);
     expect(operations.successFn).toHaveBeenCalledTimes(attempts);
-    expect(res).toStrictEqual(fail(new GoWrappedError('Operation timed out')));
+    expect(res).toStrictEqual(fail(new GoTimeoutError('Attempt timed out after 90 ms')));
   });
 
   it('retries and timeouts within the timeout limit of each attempt', async () => {
@@ -254,7 +255,7 @@ describe('basic retry and timeout usage', () => {
     const end = performance.now();
     expectToBeAround(end - start, 50 + 60 + 70 + 80 + 90 + 95);
     expect(operations.successFn).toHaveBeenCalledTimes(6);
-    expect(res).toStrictEqual(fail(new GoWrappedError('Operation timed out')));
+    expect(res).toStrictEqual(fail(new GoTimeoutError('Attempt timed out after 95 ms')));
   });
 
   it('retries with multiple timeout durations and uses the last value if array length is smaller than total attempts', async () => {
@@ -265,7 +266,7 @@ describe('basic retry and timeout usage', () => {
     const end = performance.now();
     expectToBeAround(end - start, 50 + 70 + 70 + 70 + 70 + 70);
     expect(operations.successFn).toHaveBeenCalledTimes(attempts);
-    expect(res).toStrictEqual(fail(new GoWrappedError('Operation timed out')));
+    expect(res).toStrictEqual(fail(new GoTimeoutError('Attempt timed out after 70 ms')));
   });
 });
 
@@ -712,7 +713,7 @@ describe('totalTimeoutMs', () => {
 
     const delta = Date.now() - now;
     expectToBeAround(delta, 20);
-    expect(goRes).toStrictEqual(fail(new Error('Full timeout exceeded')));
+    expect(goRes).toStrictEqual(fail(new GoTimeoutError('Total timeout of 20 ms exceeded')));
   });
 });
 
@@ -747,7 +748,7 @@ describe('onAttemptError', () => {
     );
 
     expect(onAttemptError).not.toHaveBeenCalled();
-    expect(goRes).toStrictEqual(fail(new Error('Full timeout exceeded')));
+    expect(goRes).toStrictEqual(fail(new GoTimeoutError('Total timeout of 20 ms exceeded')));
   });
 
   it('does not call the callback after successful attempt', async () => {
@@ -772,7 +773,7 @@ describe('onAttemptError', () => {
       await resolveAfter(30);
 
       expect(onAttemptError).not.toHaveBeenCalled();
-      expect(goRes).toStrictEqual(fail(new GoWrappedError('Operation timed out')));
+      expect(goRes).toStrictEqual(fail(new GoTimeoutError('Attempt timed out after 10 ms')));
     });
 
     it('and total timeout', async () => {
@@ -788,7 +789,7 @@ describe('onAttemptError', () => {
       await resolveAfter(30);
 
       expect(onAttemptError).not.toHaveBeenCalled();
-      expect(goRes).toStrictEqual(fail(new Error('Full timeout exceeded')));
+      expect(goRes).toStrictEqual(fail(new GoTimeoutError('Total timeout of 10 ms exceeded')));
     });
 
     it('both attemp timeout and total timeout', async () => {
@@ -804,9 +805,9 @@ describe('onAttemptError', () => {
       await resolveAfter(50);
 
       expect(onAttemptError).toHaveBeenCalledTimes(2);
-      expect(onAttemptError).toHaveBeenNthCalledWith(1, fail(new GoWrappedError('Operation timed out')));
-      expect(onAttemptError).toHaveBeenNthCalledWith(2, fail(new GoWrappedError('Operation timed out')));
-      expect(goRes).toStrictEqual(fail(new Error('Full timeout exceeded')));
+      expect(onAttemptError).toHaveBeenNthCalledWith(1, fail(new GoTimeoutError('Attempt timed out after 10 ms')));
+      expect(onAttemptError).toHaveBeenNthCalledWith(2, fail(new GoTimeoutError('Attempt timed out after 10 ms')));
+      expect(goRes).toStrictEqual(fail(new GoTimeoutError('Total timeout of 25 ms exceeded')));
     });
   });
 
@@ -939,10 +940,11 @@ describe('abort signal', () => {
       { attemptTimeoutMs: 10, retries: 1 }
     );
 
-    expect(goResult).toStrictEqual(fail(new GoWrappedError('Operation timed out')));
+    expect(goResult).toStrictEqual(fail(new GoTimeoutError('Attempt timed out after 10 ms')));
     expect(attemptSignals).toHaveLength(2);
     expect(attemptSignals[0]).not.toBe(attemptSignals[1]);
-    expect(attemptSignals.map((signal) => signal.reason)).toStrictEqual(['Operation timed out', 'Operation timed out']);
+    expect(attemptSignals[0]!.reason).toStrictEqual(new GoTimeoutError('Attempt timed out after 10 ms'));
+    expect(attemptSignals[1]!.reason).toBe(goResult.error);
   });
 
   it('aborts the signal of the in-flight attempt when the total timeout is exceeded', async () => {
@@ -956,7 +958,7 @@ describe('abort signal', () => {
       { totalTimeoutMs: 10 }
     );
 
-    expect(goResult).toStrictEqual(fail(new Error('Full timeout exceeded')));
+    expect(goResult).toStrictEqual(fail(new GoTimeoutError('Total timeout of 10 ms exceeded')));
     expect(attemptSignals).toHaveLength(1);
     expect(attemptSignals[0]!.reason).toBe(goResult.error);
   });

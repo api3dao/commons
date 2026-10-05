@@ -122,14 +122,18 @@ and the following Typescript types:
 Careful, the `attemptTimeoutMs` value of `0` means timeout of 0 ms. If you want to have infinite timeout omit the key or
 set it to `undefined`.
 
-Each attempt gets its own `AbortSignal`, which is aborted when the attempt times out, when the total timeout is exceeded
-or when the `signal` from the options is aborted. When the `signal` from the options is aborted, the error is its abort
+Each attempt gets its own `AbortSignal`. When an attempt times out or the total timeout is exceeded, the signal is
+aborted and the error is a `GoTimeoutError`. When the `signal` from the options is aborted, the error is its abort
 reason. A function that ignores the signal cannot be stopped. In that case `go` stops waiting for the function and
 returns the error, but the function keeps running.
 
-The last exported value is a `GoWrappedError` class which wraps a value that is thrown by the go callback, or used as an
-abort reason, but which is not an `Error`. The difference between `GoWrappedError` and regular `Error` class is that you
-can access `GoWrappedError.reason` to get the original value.
+The module also exports these error classes:
+
+- `GoWrappedError` - Wraps a value which is thrown by the go callback, or used as an abort reason, but which is not an
+  `Error`. The difference between `GoWrappedError` and regular `Error` class is that you can access
+  `GoWrappedError.reason` to get the original value.
+- `GoTimeoutError` - The error of a timed out attempt and of an exceeded total timeout. Its `name` is `TimeoutError`,
+  the same as the name of the error from `AbortSignal.timeout()`.
 
 Take a look at the [implementation](./index.ts) and [tests](./index.test.ts) for detailed examples and usage.
 
