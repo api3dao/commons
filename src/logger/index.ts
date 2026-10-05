@@ -95,6 +95,14 @@ const parseLocalContext = (localContext: LogContext | undefined) => {
   return localContext;
 };
 
+const parseError = (error: Error) => ({
+  // Spreading a JS error skips its `message`, `name` and `stack`.
+  ...error,
+  message: error.message,
+  name: error.name,
+  stack: error.stack,
+});
+
 const createFullContext = (localContext: LogContext | undefined) => {
   const globalContext = getAsyncLocalStorage().getStore();
   if (!globalContext && !localContext) return;
@@ -121,7 +129,8 @@ export const wrapper = (logger: winston.Logger): Logger => {
     // We need to handle both overloads of the `error` function
     error: (message, errorOrLocalContext: Error | LogContext, localContext?: LogContext) => {
       if (errorOrLocalContext instanceof Error) {
-        logger.error(message, errorOrLocalContext, createFullContext(localContext));
+        // Passed as a separate argument, the error could override the log message.
+        logger.error(message, { ...createFullContext(localContext), error: parseError(errorOrLocalContext) });
       } else {
         logger.error(message, createFullContext(errorOrLocalContext));
       }
