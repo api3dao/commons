@@ -43,6 +43,19 @@ const goFetchData = await go(() => fetchData('users'), { retries: 2, attemptTime
 ...
 ```
 
+and with an `AbortSignal`:
+
+```ts
+// The callback receives a signal, which is aborted when the attempt times out, when the total timeout is exceeded or
+// when the signal from the options is aborted. Pass it on, so that the underlying work is cancelled as well.
+const controller = new AbortController();
+const goFetchData = await go((signal) => fetchData('users', { signal }), {
+  attemptTimeoutMs: 5_000,
+  signal: controller.signal,
+});
+...
+```
+
 and for synchronous functions:
 
 ```ts
@@ -63,7 +76,7 @@ The return value from the promise utils functions works very well with TypeScrip
 
 The full `promise-utils` API consists of the following functions:
 
-- `go(asyncFn, options)` - Executes the `asyncFn` and returns a response of type `GoResult`
+- `go(asyncFn, options)` - Executes the `asyncFn` with an `AbortSignal` and returns a response of type `GoResult`
 - `goSync(fn)` - Executes the `fn` and returns a response of type `GoResult`
 - `assertGoSuccess(goRes)` - Verifies that the `goRes` is a success response (`GoResultSuccess` type) and throws
   otherwise.
@@ -88,7 +101,8 @@ and the following Typescript types:
     attemptTimeoutMs?: number | number[]; // The timeout for each attempt. Can provide an array for different timeouts for each attempt. If the array is shorter than the number of retries, the last value is used for all remaining attempts, if the length of the array is longer than the number of retries, the extra values are ignored.
     totalTimeoutMs?: number; // The maximum timeout for all attempts and delays. No more retries are performed after this timeout.
     delay?: StaticDelayOptions | RandomDelayOptions; // Type of the delay before each attempt. There is no delay before the first request.
-    onAttemptError?: (goRes: GoResultError<E>) => void; // Callback invoked after each failed attempt is completed. This callback does not fire for the last attempt or when a "totalTimeoutMs" is exceeded (these should be handled explicitly with the result of "go" call).
+    onAttemptError?: (goRes: GoResultError<E>) => void; // Callback invoked after each failed attempt is completed. This callback does not fire for the last attempt, when a "totalTimeoutMs" is exceeded or when the "signal" is aborted (these should be handled explicitly with the result of "go" call).
+    signal?: AbortSignal; // Aborts the go call. The signal passed to the in-flight attempt is aborted, no more retries are performed and the abort reason is returned as the error.
   }
   ```
 - ```ts
@@ -108,9 +122,14 @@ and the following Typescript types:
 Careful, the `attemptTimeoutMs` value of `0` means timeout of 0 ms. If you want to have infinite timeout omit the key or
 set it to `undefined`.
 
-The last exported value is a `GoWrappedError` class which wraps an error which happens in go callback. The difference
-between `GoWrappedError` and regular `Error` class is that you can access `GoWrappedError.reason` to get the original
-value which was thrown by the function.
+Each attempt gets its own `AbortSignal`, which is aborted when the attempt times out, when the total timeout is exceeded
+or when the `signal` from the options is aborted. When the `signal` from the options is aborted, the error is its abort
+reason. A function that ignores the signal cannot be stopped. In that case `go` stops waiting for the function and
+returns the error, but the function keeps running.
+
+The last exported value is a `GoWrappedError` class which wraps a value that is thrown by the go callback, or used as an
+abort reason, but which is not an `Error`. The difference between `GoWrappedError` and regular `Error` class is that you
+can access `GoWrappedError.reason` to get the original value.
 
 Take a look at the [implementation](./index.ts) and [tests](./index.test.ts) for detailed examples and usage.
 

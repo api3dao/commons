@@ -24,7 +24,8 @@ export interface GoAsyncOptions<E extends Error = Error> {
   attemptTimeoutMs?: number | number[]; // The timeout for each attempt. Can provide an array for different timeouts for each attempt. If the array is shorter than the number of retries, the last value is used for all remaining attempts, if the length of the array is longer than the number of retries, the extra values are ignored.
   totalTimeoutMs?: number; // The maximum timeout for all attempts and delays. No more retries are performed after this timeout.
   delay?: StaticDelayOptions | RandomDelayOptions; // Type of the delay before each attempt. There is no delay before the first request.
-  onAttemptError?: (goRes: GoResultError<E>) => void; // Callback invoked after each failed attempt is completed. This callback does not fire for the last attempt or when a "totalTimeoutMs" is exceeded (these should be handled explicitly with the result of "go" call).
+  onAttemptError?: (goRes: GoResultError<E>) => void; // Callback invoked after each failed attempt is completed. This callback does not fire for the last attempt, when a "totalTimeoutMs" is exceeded or when the "signal" is aborted (these should be handled explicitly with the result of "go" call).
+  signal?: AbortSignal; // Aborts the go call. The signal passed to the in-flight attempt is aborted, no more retries are performed and the abort reason is returned as the error.
 }
 
 export class GoWrappedError extends Error {
@@ -76,142 +77,124 @@ const getRandomInRange = (min: number, max: number) => {
   return Math.random() * (max - min) + min;
 };
 
-interface CancellableTimeout {
-  cancel: () => void;
-  promise: Promise<any>;
-}
-const cancellableSleep = (ms: number) => {
-  let resolveFn: any;
-  let timeoutId: any;
-  const promise = new Promise((resolve) => {
-    resolveFn = resolve;
-    timeoutId = setTimeout(resolve, ms);
+const getDelayMs = (delay: StaticDelayOptions | RandomDelayOptions) => {
+  switch (delay.type) {
+    case 'random': {
+      return getRandomInRange(delay.minDelayMs, delay.maxDelayMs);
+    }
+    case 'static': {
+      return delay.delayMs;
+    }
+  }
+};
+
+const getAttemptTimeoutMs = (attemptTimeoutMs: number | number[] | undefined, attemptIndex: number) => {
+  if (!Array.isArray(attemptTimeoutMs)) return attemptTimeoutMs;
+  return attemptTimeoutMs[attemptIndex] ?? attemptTimeoutMs.at(-1);
+};
+
+// Returns a function that stops the forwarding, so that a long-lived source signal does not accumulate listeners.
+const forwardAbort = (source: AbortSignal, target: AbortController) => {
+  if (source.aborted) {
+    target.abort(source.reason);
+    return noop;
+  }
+
+  const abortTarget = () => target.abort(source.reason);
+  source.addEventListener('abort', abortTarget, { once: true });
+  return () => source.removeEventListener('abort', abortTarget);
+};
+
+const abortAfterTimeout = (controller: AbortController, timeoutMs: number, reason: unknown) => {
+  const timeoutId = setTimeout(() => controller.abort(reason), timeoutMs);
+  return () => clearTimeout(timeoutId);
+};
+
+// Must be called before anything can abort the signal, because an already aborted signal never fires the event.
+const waitForAbort = async (signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    signal.addEventListener('abort', () => resolve(), { once: true });
   });
 
-  const cancel = () => {
-    clearTimeout(timeoutId);
-    resolveFn();
-  };
+// Resolves after the given time, or earlier when the signal is aborted.
+const sleep = async (ms: number, signal: AbortSignal) => {
+  const sleepController = new AbortController();
+  const sleepEnd = waitForAbort(sleepController.signal);
+  const stopForwardingAbort = forwardAbort(signal, sleepController);
+  const timeoutId = setTimeout(() => sleepController.abort(), ms);
 
-  return {
-    promise,
-    cancel,
-  };
+  await sleepEnd;
+  clearTimeout(timeoutId);
+  stopForwardingAbort();
 };
-const cancellableTimeout = (ms: number): CancellableTimeout => {
-  let rejectFn: any;
-  let timeoutId: any;
-  const promise = new Promise((_resolve, reject) => {
-    rejectFn = reject;
-    timeoutId = setTimeout(() => reject(new GoWrappedError('Operation timed out')), ms);
-  });
 
-  const cancel = () => {
-    clearTimeout(timeoutId);
-    rejectFn();
-  };
-
-  return {
-    promise,
-    cancel,
-  };
-};
+// An async function turns a synchronous throw of "fn" into a rejection, so it is handled like any other failure.
+const callAsync = async <T>(fn: () => T) => fn();
 
 const attempt = async <T, E extends Error>(
-  fn: () => T | PromiseLike<T>,
-  attemptTimeoutMs?: number
+  fn: (signal: AbortSignal) => T | PromiseLike<T>,
+  goSignal: AbortSignal,
+  attemptTimeoutMs: number | undefined
 ): Promise<GoResult<Awaited<T>, E>> => {
-  let timeout: CancellableTimeout | null = null;
+  if (goSignal.aborted) return createGoError<E>(goSignal.reason);
 
-  // We need try/catch because `fn` might throw sync errors as well
-  try {
-    if (attemptTimeoutMs === undefined) {
-      return success(await fn());
-    }
+  const attemptController = new AbortController();
+  const attemptSignal = attemptController.signal;
+  const abortRejection = waitForAbort(attemptSignal).then(() => {
+    throw attemptSignal.reason;
+  });
 
-    timeout = cancellableTimeout(attemptTimeoutMs);
-    const result = await Promise.race([fn(), timeout.promise]);
-    timeout.cancel();
-    return success(result);
-  } catch (error) {
-    if (timeout?.cancel) {
-      timeout.cancel();
-    }
-    return createGoError<E>(error);
+  const stopForwardingAbort = forwardAbort(goSignal, attemptController);
+  const clearAttemptTimeout =
+    attemptTimeoutMs === undefined
+      ? noop
+      : abortAfterTimeout(attemptController, attemptTimeoutMs, 'Operation timed out');
+
+  const goResult = await Promise.race([callAsync(() => fn(attemptSignal)), abortRejection])
+    .then(success)
+    // The function may reject first after noticing the aborted signal, but the abort reason describes the failure better.
+    .catch((error) => createGoError<E>(attemptSignal.aborted ? attemptSignal.reason : error));
+
+  clearAttemptTimeout();
+  stopForwardingAbort();
+  return goResult;
+};
+
+const attemptWithRetries = async <T, E extends Error>(
+  fn: (signal: AbortSignal) => T | PromiseLike<T>,
+  goSignal: AbortSignal,
+  options: GoAsyncOptions<E>
+): Promise<GoResult<Awaited<T>, E>> => {
+  const { retries = 0, attemptTimeoutMs, delay, onAttemptError } = options;
+
+  for (let attemptIndex = 0; ; attemptIndex++) {
+    const goResult = await attempt<T, E>(fn, goSignal, getAttemptTimeoutMs(attemptTimeoutMs, attemptIndex));
+    // Every comparison with NaN is false, so comparing this way makes NaN retries mean no retries instead of endless ones.
+    const hasRetriesLeft = attemptIndex < retries;
+    if (!hasRetriesLeft || goResult.success || goSignal.aborted) return goResult;
+
+    if (onAttemptError) goSync(() => onAttemptError(goResult));
+    if (delay) await sleep(getDelayMs(delay), goSignal);
   }
 };
 
 export const go = async <T, E extends Error = Error>(
-  fn: () => T | PromiseLike<T>,
-  options?: GoAsyncOptions<E>
+  fn: (signal: AbortSignal) => T | PromiseLike<T>,
+  options: GoAsyncOptions<E> = {}
 ): Promise<GoResult<Awaited<T>, E>> => {
-  if (!options) return attempt(fn);
+  const { signal, totalTimeoutMs } = options;
 
-  const { retries, attemptTimeoutMs, delay, totalTimeoutMs, onAttemptError } = options;
+  const goController = new AbortController();
+  const stopForwardingAbort = signal ? forwardAbort(signal, goController) : noop;
+  const clearTotalTimeout =
+    totalTimeoutMs === undefined
+      ? noop
+      : abortAfterTimeout(goController, totalTimeoutMs, new Error('Full timeout exceeded'));
 
-  let fullTimeoutExceeded = false;
-  let totalTimeoutCancellable: CancellableTimeout | null = null;
-  let fullTimeoutPromise = new Promise(noop); // Never resolves
-  if (totalTimeoutMs !== undefined) {
-    // Start a "full" timeout that will stop all retries after it is exceeded
-    totalTimeoutCancellable = cancellableSleep(totalTimeoutMs);
-    fullTimeoutPromise = totalTimeoutCancellable.promise.then(() => {
-      fullTimeoutExceeded = true;
-      return fail(new Error('Full timeout exceeded'));
-    });
+  try {
+    return await attemptWithRetries(fn, goController.signal, options);
+  } finally {
+    clearTotalTimeout();
+    stopForwardingAbort();
   }
-
-  // Typing as "any" because TS has troubles understanding that the value can be non-null
-  let delayCancellable: any;
-  const makeAttempts = async () => {
-    const attempts = retries ? retries + 1 : 1;
-    let lastFailedAttemptResult: GoResultError<E> | null = null;
-    for (let i = 0; i < attempts; i++) {
-      // Return early in case the global timeout has been exceeded during after attempt wait time.
-      //
-      // This is guaranteed to be false for the first attempt.
-      if (fullTimeoutExceeded) break;
-
-      // if array of timeouts is provided, use the timeout at the current index,
-      // or the last one if the index is out of bounds
-      // if a single timeout is provided, use it for all attempts
-      const currentAttemptTimeoutMs = Array.isArray(attemptTimeoutMs)
-        ? // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
-          attemptTimeoutMs[i] || attemptTimeoutMs.at(-1)
-        : attemptTimeoutMs;
-
-      const goRes = await attempt<T, E>(fn, currentAttemptTimeoutMs);
-      // Return early if the timeout is exceeded not to cause any side effects (such as calling "onAttemptError" function)
-      if (fullTimeoutExceeded) break;
-
-      if (onAttemptError && i !== attempts - 1 && !goRes.success) goSync(() => onAttemptError(goRes));
-      if (goRes.success) return goRes;
-
-      lastFailedAttemptResult = goRes;
-      if (delay && i !== attempts - 1) {
-        switch (delay.type) {
-          case 'random': {
-            const { minDelayMs, maxDelayMs } = delay;
-            delayCancellable = cancellableSleep(getRandomInRange(minDelayMs, maxDelayMs));
-            await delayCancellable.promise;
-            break;
-          }
-          case 'static': {
-            const { delayMs } = delay;
-            delayCancellable = cancellableSleep(delayMs);
-            await delayCancellable.promise;
-            break;
-          }
-        }
-      }
-    }
-
-    return lastFailedAttemptResult!;
-  };
-
-  const result = await Promise.race([makeAttempts(), fullTimeoutPromise]);
-  if (totalTimeoutCancellable?.cancel) totalTimeoutCancellable.cancel();
-  if (delayCancellable?.cancel) delayCancellable.cancel();
-
-  return result as Promise<GoResult<Awaited<T>, E>>;
 };

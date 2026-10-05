@@ -38,4 +38,17 @@ describe(executeRequest.name, () => {
       success: false,
     });
   });
+
+  it('returns the abort reason without the axios error fields when the signal is aborted', async () => {
+    const request = { method: 'GET', url: 'http://localhost:9999' } as const;
+
+    const response = await executeRequest(request, { signal: AbortSignal.abort() });
+
+    expect(response).toStrictEqual({
+      data: undefined,
+      errorData: { response: undefined, code: undefined, message: 'This operation was aborted' },
+      statusCode: undefined,
+      success: false,
+    });
+  });
 });
