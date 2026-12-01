@@ -71,7 +71,7 @@
     "prettier": "^3.9.10",
     "ts-jest": "^29.4.15",
     "ts-node": "^10.9.2",
-    "type-plus": "^7.6.2",
+    "type-plus": "^8.0.1",
     "typescript": "npm:@typescript/typescript6@^6.0.2"
   }
 }
