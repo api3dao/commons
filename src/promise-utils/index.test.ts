@@ -1,6 +1,6 @@
 /* eslint-disable unicorn/error-message */
 
-import { assertType, type IsEqual } from 'type-plus';
+import { expectTypeOf } from 'expect-type';
 
 import { assertGoError, assertGoSuccess, fail, go, goSync, GoWrappedError, success } from './index.js';
 
@@ -261,9 +261,9 @@ describe('custom error type', () => {
       assertGoError(goRes);
       const err = goRes.error;
 
-      assertType<Error>(err);
+      expectTypeOf(err).toExtend<Error>();
       // Check that "err" is not typed as CustomError
-      assertType<IsEqual<CustomError, typeof err>>(false);
+      expectTypeOf(err).not.toEqualTypeOf<CustomError>();
       expect(err).toBeInstanceOf(CustomError);
     });
 
@@ -274,7 +274,7 @@ describe('custom error type', () => {
       assertGoError(goRes);
       const err = goRes.error;
 
-      assertType<CustomError>(err);
+      expectTypeOf(err).toExtend<CustomError>();
       expect(err).toBeInstanceOf(CustomError);
     });
 
@@ -285,7 +285,7 @@ describe('custom error type', () => {
       assertGoError(goRes);
       const err = goRes.error;
 
-      assertType<IsEqual<Error, typeof err>>(true);
+      expectTypeOf(err).toEqualTypeOf<Error>();
       expect(err).toBeInstanceOf(CustomError);
     });
 
@@ -297,7 +297,7 @@ describe('custom error type', () => {
       assertGoError(goRes);
       const err = goRes.error;
 
-      assertType<Error>(err);
+      expectTypeOf(err).toExtend<Error>();
       expect(err).toBeInstanceOf(Error);
     });
   });
@@ -310,9 +310,9 @@ describe('custom error type', () => {
       assertGoError(goRes);
       const err = goRes.error;
 
-      assertType<Error>(err);
+      expectTypeOf(err).toExtend<Error>();
       // Check that "err" is not typed as CustomError
-      assertType<IsEqual<CustomError, typeof err>>(false);
+      expectTypeOf(err).not.toEqualTypeOf<CustomError>();
       expect(err).toBeInstanceOf(CustomError);
     });
 
@@ -323,7 +323,7 @@ describe('custom error type', () => {
       assertGoError(goRes);
       const err = goRes.error;
 
-      assertType<CustomError>(err);
+      expectTypeOf(err).toExtend<CustomError>();
       expect(err).toBeInstanceOf(CustomError);
     });
 
@@ -334,7 +334,7 @@ describe('custom error type', () => {
       assertGoError(goRes);
       const err = goRes.error;
 
-      assertType<IsEqual<Error, typeof err>>(true);
+      expectTypeOf(err).toEqualTypeOf<Error>();
       expect(err).toBeInstanceOf(CustomError);
     });
 
@@ -343,7 +343,7 @@ describe('custom error type', () => {
       assertGoSuccess(goRes);
       const { data } = goRes;
 
-      assertType<IsEqual<number, typeof data>>(true);
+      expectTypeOf(data).toEqualTypeOf<number>();
       expect(data).toBe(123);
     });
 
@@ -352,7 +352,7 @@ describe('custom error type', () => {
       assertGoSuccess(goRes);
       const { data } = goRes;
 
-      assertType<IsEqual<number, typeof data>>(true);
+      expectTypeOf(data).toEqualTypeOf<number>();
       expect(data).toBe(123);
     });
 
@@ -370,7 +370,7 @@ describe('custom error type', () => {
       assertGoSuccess(goRes);
       const { data } = goRes;
 
-      assertType<IsEqual<number | string, typeof data>>(true);
+      expectTypeOf(data).toEqualTypeOf<number | string>();
       expect(data).toBe(123);
     });
 
@@ -382,7 +382,7 @@ describe('custom error type', () => {
       assertGoError(goRes);
       const err = goRes.error;
 
-      assertType<Error>(err);
+      expectTypeOf(err).toExtend<Error>();
       expect(err).toBeInstanceOf(Error);
     });
   });
@@ -502,7 +502,7 @@ describe('documentation snippets are valid', () => {
     assertGoSuccess(goFetchData);
     const { data } = goFetchData;
 
-    assertType<string>(data);
+    expectTypeOf(data).toExtend<string>();
     expect(data).toBe('some data');
   });
 
@@ -558,7 +558,7 @@ describe('documentation snippets are valid', () => {
     // eslint-disable-next-line functional/no-try-statements
     try {
       const data = await someAsyncCall();
-      assertType<never>(data); // The function above should throw
+      expectTypeOf(data).toBeNever(); // The function above should throw
     } catch (error) {
       logError((error as MyError).reason);
       return;
@@ -574,7 +574,7 @@ describe('documentation snippets are valid', () => {
     }
     // At this point TypeScript infers that the error was handled and goRes must be a success response
     const { data } = goRes;
-    assertType<MyData>(data);
+    expectTypeOf(data).toExtend<MyData>();
   });
 });
 
@@ -794,7 +794,7 @@ describe('onAttemptError', () => {
           expect(goRes).toStrictEqual(success(123));
 
           assertGoError(goRes);
-          assertType<CustomError>(goRes.error);
+          expectTypeOf(goRes.error).toExtend<CustomError>();
         },
       }
     );
@@ -845,7 +845,7 @@ describe('onAttemptError', () => {
     const goRes = await go(() => x);
     assertGoSuccess(goRes);
 
-    assertType<string>(goRes.data);
+    expectTypeOf(goRes.data).toExtend<string>();
   });
 
   // eslint-disable-next-line jest/prefer-ending-with-an-expect
@@ -853,15 +853,15 @@ describe('onAttemptError', () => {
     const { success: goSyncSuccess, error, data } = goSync(() => 123);
     // @ts-expect-error should not work
     const _x: number = data;
-    assertType<number | undefined>(data);
-    assertType<Error | undefined>(error);
+    expectTypeOf(data).toExtend<number | undefined>();
+    expectTypeOf(error).toExtend<Error | undefined>();
 
     if (goSyncSuccess) {
-      assertType<number>(data);
-      assertType<undefined>(error);
+      expectTypeOf(data).toExtend<number>();
+      expectTypeOf(error).toExtend<undefined>();
     } else {
-      assertType<undefined>(data);
-      assertType<Error>(error);
+      expectTypeOf(data).toExtend<undefined>();
+      expectTypeOf(error).toExtend<Error>();
     }
   });
 
