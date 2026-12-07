@@ -3,7 +3,7 @@ const path = require('node:path');
 const commons = require('@api3/eslint-plugin-commons');
 const { includeIgnoreFile } = require('eslint/config');
 
-const assertFunctionNames = ['expect*', 'assertGoSuccess', 'assertGoError', 'assertType'];
+const assertFunctionNames = ['expect*', 'assertGoSuccess', 'assertGoError'];
 
 module.exports = [
   includeIgnoreFile(path.resolve(__dirname, '.gitignore')),
