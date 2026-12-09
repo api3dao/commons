@@ -371,7 +371,7 @@ describe(preProcessEndpointParametersV2.name, () => {
 
       const throwingFunc = async () => preProcessEndpointParametersV2(preProcessingSpecificationV2, parameters);
 
-      await expect(throwingFunc).rejects.toThrow('Full timeout exceeded');
+      await expect(throwingFunc).rejects.toThrow('Total timeout of 100 ms exceeded');
     });
   });
 });
@@ -532,7 +532,7 @@ describe(preProcessEndpointParameters.name, () => {
 
     const throwingFunc = async () => preProcessEndpointParameters(endpoint, parameters, { totalTimeoutMs: 10 });
 
-    await expect(throwingFunc).rejects.toThrow('Full timeout exceeded');
+    await expect(throwingFunc).rejects.toThrow('Total timeout of 10 ms exceeded');
   });
 
   it('converts v1 pre-processing to v2', async () => {
@@ -603,7 +603,7 @@ describe(postProcessResponse.name, () => {
 
     const throwingFunc = async () => postProcessResponse({ price: 1000 }, endpoint, parameters, { totalTimeoutMs: 10 });
 
-    await expect(throwingFunc).rejects.toThrow('Full timeout exceeded');
+    await expect(throwingFunc).rejects.toThrow('Total timeout of 10 ms exceeded');
   });
 
   it('converts v1 post-processing to v2', async () => {

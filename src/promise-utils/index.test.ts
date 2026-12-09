@@ -1,8 +1,20 @@
 /* eslint-disable unicorn/error-message */
 
+import { getEventListeners } from 'node:events';
+
 import { expectTypeOf } from 'expect-type';
 
-import { assertGoError, assertGoSuccess, fail, go, goSync, GoWrappedError, success } from './index.js';
+import {
+  assertGoError,
+  assertGoSuccess,
+  fail,
+  go,
+  goSync,
+  GoTimeoutError,
+  GoWrappedError,
+  success,
+  type GoAsyncOptions,
+} from './index.js';
 
 const expectToBeAround = (actual: number, expected: number, range = 10) => {
   expect(actual).toBeGreaterThanOrEqual(expected - range);
@@ -112,6 +124,15 @@ describe('basic retry usage', () => {
     expect(operations.errorFn).toHaveBeenCalledTimes(1);
     expect(res).toStrictEqual(fail(new Error('Computer says no')));
   });
+
+  it('does not retry when the number of retries is NaN', async () => {
+    jest.spyOn(operations, 'successFn').mockRejectedValueOnce(new Error('Error 1'));
+
+    const goResult = await go(operations.successFn, { retries: NaN });
+
+    expect(operations.successFn).toHaveBeenCalledTimes(1);
+    expect(goResult).toStrictEqual(fail(new Error('Error 1')));
+  });
 });
 
 describe('basic timeout usage', () => {
@@ -132,7 +153,7 @@ describe('basic timeout usage', () => {
 
   it('resolves timed out asynchronous functions', async () => {
     const res = await go(operations.successFn, { attemptTimeoutMs: 5 });
-    expect(res).toStrictEqual(fail(new GoWrappedError('Operation timed out')));
+    expect(res).toStrictEqual(fail(new GoTimeoutError('Attempt timed out after 5 ms')));
   });
 
   it('shows difference between promise callback and promise value', async () => {
@@ -143,12 +164,18 @@ describe('basic timeout usage', () => {
 
     // Promise callback tries to resolve NEW promise every attempt
     const goFn = await go(() => resolveAfter(50), { attemptTimeoutMs: 30, retries: 1 });
-    expect(goFn).toStrictEqual(fail(new GoWrappedError('Operation timed out')));
+    expect(goFn).toStrictEqual(fail(new GoTimeoutError('Attempt timed out after 30 ms')));
   });
 
   it('shows that timeout 0 means 0 ms (not infinity)', async () => {
     const res = await go(operations.successFn, { attemptTimeoutMs: 0 });
-    expect(res).toStrictEqual(fail(new GoWrappedError('Operation timed out')));
+    expect(res).toStrictEqual(fail(new GoTimeoutError('Attempt timed out after 0 ms')));
+  });
+
+  it('shows that timeout 0 in an array means 0 ms (not the last timeout)', async () => {
+    const goResult = await go(operations.successFn, { attemptTimeoutMs: [0, 1000] });
+
+    expect(goResult).toStrictEqual(fail(new GoTimeoutError('Attempt timed out after 0 ms')));
   });
 });
 
@@ -206,7 +233,7 @@ describe('basic retry and timeout usage', () => {
 
     const res = await go(operations.successFn, { attemptTimeoutMs: 50, retries: 2 });
     expect(operations.successFn).toHaveBeenCalledTimes(attempts);
-    expect(res).toStrictEqual(fail(new GoWrappedError('Operation timed out')));
+    expect(res).toStrictEqual(fail(new GoTimeoutError('Attempt timed out after 50 ms')));
   });
 
   it('retries with multiple timeout durations and resolves unsuccessful timed out functions', async () => {
@@ -218,7 +245,7 @@ describe('basic retry and timeout usage', () => {
     const end = performance.now();
     expectToBeAround(end - start, 50 + 70 + 90);
     expect(operations.successFn).toHaveBeenCalledTimes(attempts);
-    expect(res).toStrictEqual(fail(new GoWrappedError('Operation timed out')));
+    expect(res).toStrictEqual(fail(new GoTimeoutError('Attempt timed out after 90 ms')));
   });
 
   it('retries and timeouts within the timeout limit of each attempt', async () => {
@@ -228,7 +255,7 @@ describe('basic retry and timeout usage', () => {
     const end = performance.now();
     expectToBeAround(end - start, 50 + 60 + 70 + 80 + 90 + 95);
     expect(operations.successFn).toHaveBeenCalledTimes(6);
-    expect(res).toStrictEqual(fail(new GoWrappedError('Operation timed out')));
+    expect(res).toStrictEqual(fail(new GoTimeoutError('Attempt timed out after 95 ms')));
   });
 
   it('retries with multiple timeout durations and uses the last value if array length is smaller than total attempts', async () => {
@@ -239,7 +266,7 @@ describe('basic retry and timeout usage', () => {
     const end = performance.now();
     expectToBeAround(end - start, 50 + 70 + 70 + 70 + 70 + 70);
     expect(operations.successFn).toHaveBeenCalledTimes(attempts);
-    expect(res).toStrictEqual(fail(new GoWrappedError('Operation timed out')));
+    expect(res).toStrictEqual(fail(new GoTimeoutError('Attempt timed out after 70 ms')));
   });
 });
 
@@ -491,7 +518,7 @@ test('has access to native error', async () => {
 
 // NOTE: Keep in sync with README
 describe('documentation snippets are valid', () => {
-  const fetchData = (_path: string) => {
+  const fetchData = (_path: string, _options?: { signal: AbortSignal }) => {
     // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- Tests that non-error rejections are wrapped.
     if (_path.startsWith('throw')) return Promise.reject('unexpected error');
     return Promise.resolve('some data');
@@ -512,6 +539,17 @@ describe('documentation snippets are valid', () => {
     const { error } = goFetchData;
 
     expect(error).toStrictEqual(new GoWrappedError('unexpected error'));
+  });
+
+  it('abort signal usage', async () => {
+    const controller = new AbortController();
+    const goFetchData = await go((signal) => fetchData('users', { signal }), {
+      attemptTimeoutMs: 5000,
+      signal: controller.signal,
+    });
+    assertGoSuccess(goFetchData);
+
+    expect(goFetchData.data).toBe('some data');
   });
 
   it('sync usage', () => {
@@ -675,7 +713,7 @@ describe('totalTimeoutMs', () => {
 
     const delta = Date.now() - now;
     expectToBeAround(delta, 20);
-    expect(goRes).toStrictEqual(fail(new Error('Full timeout exceeded')));
+    expect(goRes).toStrictEqual(fail(new GoTimeoutError('Total timeout of 20 ms exceeded')));
   });
 });
 
@@ -710,7 +748,7 @@ describe('onAttemptError', () => {
     );
 
     expect(onAttemptError).not.toHaveBeenCalled();
-    expect(goRes).toStrictEqual(fail(new Error('Full timeout exceeded')));
+    expect(goRes).toStrictEqual(fail(new GoTimeoutError('Total timeout of 20 ms exceeded')));
   });
 
   it('does not call the callback after successful attempt', async () => {
@@ -735,7 +773,7 @@ describe('onAttemptError', () => {
       await resolveAfter(30);
 
       expect(onAttemptError).not.toHaveBeenCalled();
-      expect(goRes).toStrictEqual(fail(new GoWrappedError('Operation timed out')));
+      expect(goRes).toStrictEqual(fail(new GoTimeoutError('Attempt timed out after 10 ms')));
     });
 
     it('and total timeout', async () => {
@@ -751,7 +789,7 @@ describe('onAttemptError', () => {
       await resolveAfter(30);
 
       expect(onAttemptError).not.toHaveBeenCalled();
-      expect(goRes).toStrictEqual(fail(new Error('Full timeout exceeded')));
+      expect(goRes).toStrictEqual(fail(new GoTimeoutError('Total timeout of 10 ms exceeded')));
     });
 
     it('both attemp timeout and total timeout', async () => {
@@ -767,9 +805,9 @@ describe('onAttemptError', () => {
       await resolveAfter(50);
 
       expect(onAttemptError).toHaveBeenCalledTimes(2);
-      expect(onAttemptError).toHaveBeenNthCalledWith(1, fail(new GoWrappedError('Operation timed out')));
-      expect(onAttemptError).toHaveBeenNthCalledWith(2, fail(new GoWrappedError('Operation timed out')));
-      expect(goRes).toStrictEqual(fail(new Error('Full timeout exceeded')));
+      expect(onAttemptError).toHaveBeenNthCalledWith(1, fail(new GoTimeoutError('Attempt timed out after 10 ms')));
+      expect(onAttemptError).toHaveBeenNthCalledWith(2, fail(new GoTimeoutError('Attempt timed out after 10 ms')));
+      expect(goRes).toStrictEqual(fail(new GoTimeoutError('Total timeout of 25 ms exceeded')));
     });
   });
 
@@ -871,5 +909,167 @@ describe('onAttemptError', () => {
     await go(() => Promise.reject(new Error('error')), { delay: { type: 'static', delayMs: 100 }, retries: 2 });
 
     expect(performance.now() - start).toBeLessThan(2 * 100 + 50);
+  });
+});
+
+describe('synchronous throw', () => {
+  it('does not cause an unhandled rejection when combined with an attempt timeout', async () => {
+    const goResult = await go(
+      () => {
+        throw new Error('sync error');
+      },
+      { attemptTimeoutMs: 1000 }
+    );
+
+    // Jest fails the test if an unhandled rejection happens in the meantime.
+    await resolveAfter(10);
+
+    expect(goResult).toStrictEqual(fail(new Error('sync error')));
+  });
+});
+
+describe('abort signal', () => {
+  it('passes a new signal to each attempt and aborts it when the attempt times out', async () => {
+    const attemptSignals: AbortSignal[] = [];
+
+    const goResult = await go(
+      async (signal) => {
+        attemptSignals.push(signal);
+        return resolveAfter(50);
+      },
+      { attemptTimeoutMs: 10, retries: 1 }
+    );
+
+    expect(goResult).toStrictEqual(fail(new GoTimeoutError('Attempt timed out after 10 ms')));
+    expect(attemptSignals).toHaveLength(2);
+    expect(attemptSignals[0]).not.toBe(attemptSignals[1]);
+    expect(attemptSignals[0]!.reason).toStrictEqual(new GoTimeoutError('Attempt timed out after 10 ms'));
+    expect(attemptSignals[1]!.reason).toBe(goResult.error);
+  });
+
+  it('aborts the signal of the in-flight attempt when the total timeout is exceeded', async () => {
+    const attemptSignals: AbortSignal[] = [];
+
+    const goResult = await go(
+      async (signal) => {
+        attemptSignals.push(signal);
+        return resolveAfter(50);
+      },
+      { totalTimeoutMs: 10 }
+    );
+
+    expect(goResult).toStrictEqual(fail(new GoTimeoutError('Total timeout of 10 ms exceeded')));
+    expect(attemptSignals).toHaveLength(1);
+    expect(attemptSignals[0]!.reason).toBe(goResult.error);
+  });
+
+  it('does not abort the signal after a successful attempt', async () => {
+    const attemptSignals: AbortSignal[] = [];
+
+    const goResult = await go(
+      async (signal) => {
+        attemptSignals.push(signal);
+        return 123;
+      },
+      { attemptTimeoutMs: 10, totalTimeoutMs: 20 }
+    );
+
+    await resolveAfter(30);
+
+    expect(goResult).toStrictEqual(success(123));
+    expect(attemptSignals[0]!.aborted).toBe(false);
+  });
+
+  it('returns the abort reason even when the function rejects first after noticing the abort', async () => {
+    const controller = new AbortController();
+    const request = new Promise((_resolve, reject) => {
+      // This listener is registered before the one of "go", so the request rejects before "go" notices the abort.
+      controller.signal.addEventListener('abort', () => reject(new Error('Request cancelled')));
+    });
+    setTimeout(() => controller.abort(new Error('Cancelled')), 10);
+
+    const goResult = await go(() => request, { signal: controller.signal });
+
+    expect(goResult).toStrictEqual(fail(new Error('Cancelled')));
+  });
+
+  it('aborts the in-flight attempt and stops retrying when the signal is aborted', async () => {
+    const controller = new AbortController();
+    const attemptSignals: AbortSignal[] = [];
+    setTimeout(() => controller.abort(), 20);
+    const start = performance.now();
+
+    const goResult = await go(
+      async (signal) => {
+        attemptSignals.push(signal);
+        return resolveAfter(100);
+      },
+      { retries: 3, signal: controller.signal }
+    );
+
+    expectToBeAround(performance.now() - start, 20);
+    expect(attemptSignals).toHaveLength(1);
+    expect(attemptSignals[0]!.reason).toBe(controller.signal.reason);
+    expect(goResult.error).toBe(controller.signal.reason);
+    expect(goResult.error?.name).toBe('AbortError');
+  });
+
+  it('does not call the function when the signal is already aborted', async () => {
+    const fn = jest.fn(async () => 123);
+    const abortReason = new Error('Cancelled');
+
+    const goResult = await go(fn, { signal: AbortSignal.abort(abortReason) });
+
+    expect(fn).not.toHaveBeenCalled();
+    expect(goResult).toStrictEqual(fail(abortReason));
+  });
+
+  it('stops waiting for the retry delay when the signal is aborted', async () => {
+    const controller = new AbortController();
+    const fn = jest.fn(async () => {
+      throw new Error('Attempt error');
+    });
+    setTimeout(() => controller.abort(new Error('Cancelled')), 20);
+    const start = performance.now();
+
+    const goResult = await go(fn, { retries: 1, delay: { type: 'static', delayMs: 1000 }, signal: controller.signal });
+
+    expectToBeAround(performance.now() - start, 20);
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(goResult).toStrictEqual(fail(new Error('Cancelled')));
+  });
+
+  it('does not call onAttemptError after the signal is aborted', async () => {
+    const controller = new AbortController();
+    const onAttemptError = jest.fn();
+    setTimeout(() => controller.abort(), 20);
+
+    await go(async () => resolveAfter(100), { retries: 3, onAttemptError, signal: controller.signal });
+
+    expect(onAttemptError).not.toHaveBeenCalled();
+  });
+
+  it('wraps an abort reason which is not an error', async () => {
+    const goResult = await go(async () => 123, { signal: AbortSignal.abort('shutdown') });
+
+    expect(goResult).toStrictEqual(fail(new GoWrappedError('shutdown')));
+  });
+
+  it('removes its listeners from the signal after finishing', async () => {
+    const controller = new AbortController();
+
+    const options: GoAsyncOptions = {
+      retries: 2,
+      attemptTimeoutMs: 50,
+      delay: { type: 'static', delayMs: 1 },
+      signal: controller.signal,
+    };
+
+    await go(async () => 123, options);
+    await go(async () => {
+      throw new Error('Attempt error');
+    }, options);
+
+    expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
   });
 });

@@ -50,7 +50,7 @@ export async function executeRequest<T>(
   const { url, method, body, headers = {}, queryParams = {}, timeout = DEFAULT_TIMEOUT_MS } = request;
 
   const goAxios = await go<AxiosResponse<T>, AxiosError>(
-    async () =>
+    async (signal) =>
       axios({
         url,
         method,
@@ -58,17 +58,22 @@ export async function executeRequest<T>(
         data: body,
         params: queryParams,
         timeout,
+        signal,
       }),
     options
   );
   if (!goAxios.success) {
-    return {
-      success: false,
-      errorData: extractAxiosErrorData(goAxios.error),
-      data: undefined,
-      statusCode: goAxios.error.status,
-    };
+    const error: Error = goAxios.error;
+
+    // The error is not an AxiosError when "go" times out or when its signal is aborted.
+    if (!axios.isAxiosError(error)) {
+      const errorData = { response: undefined, message: error.message, code: undefined };
+      return { success: false, errorData, data: undefined, statusCode: undefined };
+    }
+
+    return { success: false, errorData: extractAxiosErrorData(error), data: undefined, statusCode: error.status };
   }
+
   const response = goAxios.data;
 
   return { success: true, errorData: undefined, data: response.data, statusCode: response.status };

@@ -1,5 +1,7 @@
 // Objects and errors created by the "vm" module come from a different context, so they are not strictly equal and the
 // tests use "toEqual".
+import { GoTimeoutError } from '../promise-utils/index.js';
+
 import { unsafeEvaluate, unsafeEvaluateAsync, unsafeEvaluateV2 } from './unsafe-evaluate.js';
 
 describe('unsafe evaluate - sync', () => {
@@ -218,7 +220,7 @@ describe(unsafeEvaluateV2.name, () => {
         0,
         50
       )
-    ).rejects.toEqual(new Error('Full timeout exceeded'));
+    ).rejects.toEqual(new GoTimeoutError('Total timeout of 50 ms exceeded'));
   });
 
   it('rejects on sync error', async () => {
