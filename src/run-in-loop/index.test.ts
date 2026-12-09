@@ -1,4 +1,5 @@
 import { type Logger } from '../logger/index.js';
+import { GoTimeoutError } from '../promise-utils/index.js';
 import * as utils from '../utils/index.js';
 
 import { runInLoop } from './index.js';
@@ -78,5 +79,43 @@ describe(runInLoop.name, () => {
       { executionId: 'worker-1' },
       { executionId: 'worker-2' },
     ]);
+  });
+
+  it('aborts the signal passed to the callback when the hard timeout is exceeded', async () => {
+    const mockedLogger = createMockLogger();
+    const executionSignals: AbortSignal[] = [];
+
+    await runInLoop(
+      async (signal) => {
+        executionSignals.push(signal);
+        const isFirstExecution = executionSignals.length === 1;
+        if (isFirstExecution) await utils.sleep(1000, signal);
+
+        return { shouldContinueRunning: isFirstExecution };
+      },
+      { logger: mockedLogger, hardTimeoutMs: 20 }
+    );
+
+    const hardTimeoutError = new GoTimeoutError('Total timeout of 20 ms exceeded');
+    expect(executionSignals).toHaveLength(2);
+    expect(executionSignals[0]!.reason).toStrictEqual(hardTimeoutError);
+    expect(mockedLogger.error).toHaveBeenCalledWith('Unexpected runInLoop error', hardTimeoutError);
+  });
+
+  it('does not abort the signal when the callback finishes before the hard timeout', async () => {
+    const mockedLogger = createMockLogger();
+    const executionSignals: AbortSignal[] = [];
+
+    await runInLoop(
+      async (signal) => {
+        executionSignals.push(signal);
+        return { shouldContinueRunning: false };
+      },
+      { logger: mockedLogger, hardTimeoutMs: 20 }
+    );
+
+    await utils.sleep(30);
+
+    expect(executionSignals[0]!.aborted).toBe(false);
   });
 });

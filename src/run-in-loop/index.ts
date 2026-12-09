@@ -46,8 +46,9 @@ export interface RunInLoopOptions {
    */
   softTimeoutMs?: number;
   /**
-   * Maximum time to wait for the callback execution to finish. If the execution exceeds this time an error is logged and the
-   * execution is force-stopped.
+   * Maximum time to wait for the callback execution to finish. If the execution exceeds this time, an error is logged,
+   * the signal passed to the callback is aborted and the loop moves on. A callback that ignores the signal keeps running
+   * in the background.
    */
   hardTimeoutMs?: number;
   /**
@@ -72,7 +73,7 @@ const getExecutionId = (iteration: number, options: RunInLoopExecutionIdOptions)
   options.type === 'random' ? generateRandomBytes32() : `${options.prefix ?? ''}${iteration}`;
 
 export const runInLoop = async (
-  fn: () => Promise<void | { shouldContinueRunning: boolean }>,
+  fn: (signal: AbortSignal) => Promise<void | { shouldContinueRunning: boolean }>,
   options: RunInLoopOptions
 ) => {
   const {
@@ -106,7 +107,7 @@ export const runInLoop = async (
       const context = logLabel ? { executionId, label: logLabel } : { executionId };
       const shouldContinueRunning = await logger.runWithContext(context, async () => {
         logger.info('Starting execution');
-        const goRes = await go(async () => fn(), hardTimeoutMs ? { totalTimeoutMs: hardTimeoutMs } : {}); // NOTE: This is a safety net to prevent the loop from hanging
+        const goRes = await go(fn, hardTimeoutMs ? { totalTimeoutMs: hardTimeoutMs } : {}); // NOTE: This is a safety net to prevent the loop from hanging
         if (!goRes.success) {
           logger.error(`Unexpected runInLoop error`, goRes.error);
         }
