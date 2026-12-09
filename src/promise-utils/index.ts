@@ -3,6 +3,8 @@
 import isError from 'lodash/isError.js';
 import noop from 'lodash/noop.js';
 
+import { sleep } from '../utils/index.js';
+
 // NOTE: We use discriminated unions over "success" property
 export type GoResultSuccess<T> = { data: T; success: true; error: undefined };
 export type GoResultError<E extends Error = Error> = { data: undefined; error: E; success: false };
@@ -119,18 +121,6 @@ const waitForAbort = async (signal: AbortSignal) =>
   new Promise<void>((resolve) => {
     signal.addEventListener('abort', () => resolve(), { once: true });
   });
-
-// Resolves after the given time, or earlier when the signal is aborted.
-const sleep = async (ms: number, signal: AbortSignal) => {
-  const sleepController = new AbortController();
-  const sleepEnd = waitForAbort(sleepController.signal);
-  const stopForwardingAbort = forwardAbort(signal, sleepController);
-  const timeoutId = setTimeout(() => sleepController.abort(), ms);
-
-  await sleepEnd;
-  clearTimeout(timeoutId);
-  stopForwardingAbort();
-};
 
 // An async function turns a synchronous throw of "fn" into a rejection, so it is handled like any other failure.
 const callAsync = async <T>(fn: () => T) => fn();
