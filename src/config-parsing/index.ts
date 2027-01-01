@@ -14,7 +14,7 @@ export const strictSecretNameSchema = z
     `Secret name is not a valid. Secret name must match ${strictSecretNamePattern.toString()}`
   );
 
-export const nonBlankSecretValueSchema = z.string().min(1, { message: 'Secret cannot be blank' });
+export const nonBlankSecretValueSchema = z.string().min(1, 'Secret cannot be blank');
 
 export type Secrets = Record<string, string>;
 
