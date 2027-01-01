@@ -20,9 +20,9 @@
   "browser": "./dist/esm/universal-index.js",
   "sideEffects": false,
   "engines": {
-    "node": ">=20.18.1"
+    "node": ">=20.20.2"
   },
-  "packageManager": "pnpm@10.34.4",
+  "packageManager": "pnpm@10.34.10",
   "scripts": {
     "build": "pnpm run build:cjs && pnpm run build:esm",
     "build:cjs": "tsc --project tsconfig.cjs.json && echo '{ \"type\": \"commonjs\" }' > dist/cjs/package.json",
@@ -63,7 +63,7 @@
     "@api3/eslint-plugin-commons": "^4.0.0",
     "@types/jest": "^30.0.0",
     "@types/lodash": "^4.17.28",
-    "@types/node": "^24.13.2",
+    "@types/node": "^24.19.5",
     "@typescript/native": "npm:typescript@^7.1.2",
     "eslint": "^10.17.0",
     "expect-type": "^1.4.0",
